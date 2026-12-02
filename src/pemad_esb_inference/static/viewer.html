@@ -121,6 +121,7 @@ input[type="search"], select {
   border-radius: 8px; padding: 8px 10px; font-size: 0.88rem; font-family: inherit;
 }
 input[type="search"] { width: 220px; }
+#run-select { max-width: 360px; }
 input[type="range"] { width: 160px; accent-color: var(--accent); }
 .slider-value { font-variant-numeric: tabular-nums; font-size: 0.82rem; color: var(--text-2); min-width: 2.6em; }
 .slider-row { display: flex; align-items: center; gap: 8px; }
@@ -294,6 +295,7 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
 <div class="masthead">
   <h1 id="page-title">Star-Cascade Results Viewer</h1>
   <span class="example-badge" id="example-badge" hidden>Example data</span>
+  <select id="run-select" title="Switch run" hidden></select>
 </div>
 <div class="subhead" id="run-meta">Loading run…</div>
 
@@ -473,6 +475,8 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
   let toastTimer = null;
   let currentFiltered = [];   // the filtered+sorted list the grid and prev/next both walk
   let lastFilterSig = null;   // when filters/sort change, jump back to page 1
+  let allRuns = [];           // every ingested run, for the run picker
+  let currentRunId = null;    // which one is loaded right now
 
   // Year of a frame: file names look like 202303.20230615.173047796.3825.png
   // (YYYYMM.YYYYMMDD...); fall back to a /YYYY/ folder in the source path.
@@ -663,6 +667,7 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
     renderGenusChips(genusCounts);
     renderStereoFilter();
     renderYearFilter();
+    renderRunPicker();
     renderOverview(genusCounts);
     wireControls();
     renderGrid();
@@ -676,6 +681,23 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
       o.value = y; o.textContent = y;
       sel.appendChild(o);
     });
+  }
+
+  function renderRunPicker() {
+    const sel = byId("run-select");
+    sel.innerHTML = "";
+    allRuns.forEach((r) => {
+      const o = document.createElement("option");
+      o.value = r.id;
+      const when = r.created_at
+        ? new Date(r.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })
+        : "unknown date";
+      o.textContent = `${r.model_type || "run"} — ${when} (${r.detection_count} det.)`;
+      if (r.id === currentRunId) o.selected = true;
+      sel.appendChild(o);
+    });
+    // Not worth showing a picker for a single-run database.
+    sel.hidden = allRuns.length <= 1;
   }
 
   function renderMasthead() {
@@ -790,6 +812,9 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
     byId("sort-select").addEventListener("change", (e) => { state.sort = e.target.value; renderGrid(); });
     byId("stereo-select").addEventListener("change", (e) => { state.stereoFilter = e.target.value; renderGrid(); });
     byId("year-select").addEventListener("change", (e) => { state.year = e.target.value; renderGrid(); });
+    byId("run-select").addEventListener("change", (e) => {
+      location.search = `?run=${encodeURIComponent(e.target.value)}`;
+    });
     byId("detail-prev").addEventListener("click", () => navDetail(-1));
     byId("detail-next").addEventListener("click", () => navDetail(1));
     const reviewerInput = byId("reviewer-input");
@@ -1211,13 +1236,12 @@ button.quick-btn.quick-reject:hover { border-color: var(--critical); color: var(
   }
 
   const requestedRun = currentRunIdFromQuery();
-  (requestedRun
-    ? Promise.resolve(requestedRun)
-    : fetch("/runs").then((r) => r.json()).then((d) => {
-        if (!d.runs.length) throw new Error("no runs ingested yet -- run `pemad-infer ingest-run` first");
-        return d.runs[0].id; // most recently ingested, per /runs' own ordering
-      })
-  ).then(loadRun).then(init).catch((err) => {
+  fetch("/runs").then((r) => r.json()).then((d) => {
+    allRuns = d.runs || [];
+    if (!allRuns.length) throw new Error("no runs ingested yet -- run `pemad-infer ingest-run` first");
+    currentRunId = requestedRun || allRuns[0].id; // most recently ingested, per /runs' own ordering
+    return loadRun(currentRunId);
+  }).then(init).catch((err) => {
     byId("run-meta").textContent = "Could not load run data: " + err.message;
   });
 })();

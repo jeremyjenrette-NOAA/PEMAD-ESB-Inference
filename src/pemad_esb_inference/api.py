@@ -301,6 +301,7 @@ def get_run(
     ]
 
     return {
+        "id": run["id"],
         "run_card": run["run_card_uri"],
         "model_type": run["model_type"],
         "created_at": run["created_at"],
