@@ -22,8 +22,11 @@ while iterating on the schema) shouldn't re-upload the same thumbnails:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Optional
+
+_UPLOAD_MAX_WORKERS = 16
 
 
 def upload_assets(assets_dir: str, gcs_prefix: str, bucket: Optional[str] = None) -> str:
@@ -35,18 +38,41 @@ def upload_assets(assets_dir: str, gcs_prefix: str, bucket: Optional[str] = None
 
     bucket = bucket or config.OUTPUT_BUCKET
     root = Path(assets_dir)
-    uploaded = 0
+
+    pending = []
     for sub in ("context", "crops"):
         sub_dir = root / sub
         if not sub_dir.is_dir():
             continue
         for f in sorted(sub_dir.iterdir()):
-            if not f.is_file():
-                continue
-            dest = f"gs://{bucket}/{gcs_prefix}/{sub}/{f.name}"
-            gcs.upload_file(str(f), dest)
-            uploaded += 1
-    print(f"[ingest-run] Uploaded {uploaded} thumbnail(s) to gs://{bucket}/{gcs_prefix}/", flush=True)
+            if f.is_file():
+                pending.append((f, f"gs://{bucket}/{gcs_prefix}/{sub}/{f.name}"))
+
+    # Re-running ingest-run against the same export (e.g. after the earlier
+    # DB connection step failed) shouldn't re-upload thumbnails already sitting
+    # at their destination -- see the module docstring. A destination path is
+    # content-stable for a given export (named by image/detection id), so an
+    # existing object there is already the right one.
+    uploaded = 0
+    skipped = 0
+
+    def _upload_one(pair) -> None:
+        nonlocal uploaded, skipped
+        f, dest = pair
+        if gcs.blob_exists(dest):
+            skipped += 1
+            return
+        gcs.upload_file(str(f), dest)
+        uploaded += 1
+
+    with ThreadPoolExecutor(max_workers=_UPLOAD_MAX_WORKERS) as executor:
+        list(executor.map(_upload_one, pending))
+
+    print(
+        f"[ingest-run] Uploaded {uploaded} thumbnail(s), skipped {skipped} already present, "
+        f"to gs://{bucket}/{gcs_prefix}/",
+        flush=True,
+    )
     return f"gs://{bucket}/{gcs_prefix}"
 
 
