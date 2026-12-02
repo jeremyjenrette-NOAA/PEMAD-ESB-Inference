@@ -105,6 +105,49 @@ def test_build_rows_detections_unpack_bbox_and_keep_manifest_image_id_for_fk_res
     assert det["score"] == 0.9
 
 
+def test_build_rows_normalizes_known_informal_species_names():
+    manifest = {
+        "images": [{"id": 1, "file_name": "f.jpg", "width": 10, "height": 10}],
+        "annotations": [
+            {"id": 1, "image_id": 1, "bbox": [0, 0, 1, 1], "score": 0.9,
+             "genus": "Cancer", "species": "rock_crab"},
+            {"id": 2, "image_id": 1, "bbox": [0, 0, 1, 1], "score": 0.9,
+             "genus": "Cancer", "species": "jonah_crab"},
+        ],
+    }
+    rows = build_rows(manifest)
+    assert rows["detections"][0]["species"] == "irroratus"
+    assert rows["detections"][1]["species"] == "borealis"
+
+
+def test_build_rows_leaves_unresolved_genus_only_species_alone():
+    # "cancer_sp" means the classifier resolved the genus but not the
+    # species -- a real prediction outcome, not an informal name to fix up.
+    manifest = {
+        "images": [{"id": 1, "file_name": "f.jpg", "width": 10, "height": 10}],
+        "annotations": [
+            {"id": 1, "image_id": 1, "bbox": [0, 0, 1, 1], "score": 0.9,
+             "genus": "Cancer", "species": "cancer_sp"},
+        ],
+    }
+    rows = build_rows(manifest)
+    assert rows["detections"][0]["species"] == "cancer_sp"
+
+
+def test_build_rows_only_fixes_up_the_matching_genus():
+    # Same informal string under a different genus should pass through --
+    # the fixup is keyed on (genus, species) together, not species alone.
+    manifest = {
+        "images": [{"id": 1, "file_name": "f.jpg", "width": 10, "height": 10}],
+        "annotations": [
+            {"id": 1, "image_id": 1, "bbox": [0, 0, 1, 1], "score": 0.9,
+             "genus": "Carcinus", "species": "rock_crab"},
+        ],
+    }
+    rows = build_rows(manifest)
+    assert rows["detections"][0]["species"] == "rock_crab"
+
+
 def test_build_rows_handles_missing_optional_fields_gracefully():
     manifest = {
         "images": [{"id": 1, "file_name": "f.jpg", "width": 10, "height": 10}],

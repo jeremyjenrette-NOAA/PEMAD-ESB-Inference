@@ -28,6 +28,27 @@ from typing import Dict, Optional
 
 _UPLOAD_MAX_WORKERS = 16
 
+# Some taxonomy configs use informal class names instead of real species
+# epithets (e.g. the crab classifier's taxonomy JSON used "rock_crab" and
+# "jonah_crab" where "irroratus" and "borealis" belong -- confirmed against
+# the star-cascade_20261124_crab run, 2026-12-02). The real fix is editing
+# that taxonomy file at the source, but this keeps anything ingested before
+# that -- or from another taxonomy file with the same informal names -- in
+# the species-epithet convention every other model's output already uses.
+# Keyed by (genus, informal species) so the same informal name under a
+# different genus isn't remapped by accident. A species the classifier
+# itself leaves generic (e.g. "cancer_sp", meaning "resolved to the genus
+# only") is deliberately NOT in here -- that's a real prediction outcome,
+# not a naming slip.
+SPECIES_NAME_FIXUPS = {
+    ("Cancer", "rock_crab"): "irroratus",
+    ("Cancer", "jonah_crab"): "borealis",
+}
+
+
+def _normalize_species(genus, species):
+    return SPECIES_NAME_FIXUPS.get((genus, species), species)
+
 
 def upload_assets(assets_dir: str, gcs_prefix: str, bucket: Optional[str] = None) -> str:
     """Upload every file under assets_dir/context/ and assets_dir/crops/
@@ -131,7 +152,7 @@ def build_rows(manifest: Dict, asset_uri_prefix: Optional[str] = None) -> Dict:
                 "score": ann["score"],
                 "genus": ann.get("genus"),
                 "genus_confidence": ann.get("genus_confidence"),
-                "species": ann.get("species"),
+                "species": _normalize_species(ann.get("genus"), ann.get("species")),
                 "species_confidence": ann.get("species_confidence"),
                 "crop_thumb_uri": thumb_uri(ann.get("crop_thumb")),
             }
