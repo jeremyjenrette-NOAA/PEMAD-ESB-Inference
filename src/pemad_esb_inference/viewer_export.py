@@ -195,6 +195,11 @@ def export(
                     "genus_confidence": ann.get("genus_confidence"),
                     "species": ann.get("species"),
                     "species_confidence": ann.get("species_confidence"),
+                    # full distributions from the updated cascade (absent in older runs)
+                    "genus_all_probs": ann.get("genus_all_probs"),
+                    "species_all_probs": ann.get("species_all_probs"),
+                    "species_conditional_confidence": ann.get("species_conditional_confidence"),
+                    "species_head_top": ann.get("species_head_top"),
                     "crop_thumb": crop_thumb_rel,
                 }
             )
