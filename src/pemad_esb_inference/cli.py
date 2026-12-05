@@ -394,6 +394,7 @@ def cmd_export_viewer_assets(args: argparse.Namespace) -> None:
         max_crop_dim=args.max_crop_dim,
         crop_padding_pct=args.crop_padding_pct,
         make_zip=not args.no_zip,
+        context_for=args.context_for,
     )
     print(
         f"\nWrote {result['image_count']} context thumbnail(s) and "
@@ -703,6 +704,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--crop-padding-pct", type=float, default=15.0,
         help="Extra context padded around each bbox crop, as a percent of the box's own "
              "width/height (default: 15)",
+    )
+    p_export_viewer.add_argument(
+        "--context-for", choices=["all", "detections"], default="all",
+        help="Which images get a context thumbnail: all (default) or only those with "
+             "detections. 'detections' skips downloading frames with nothing found, which "
+             "is most of a survey run; those images are still listed in the manifest.",
     )
     p_export_viewer.add_argument(
         "--no-zip", action="store_true",

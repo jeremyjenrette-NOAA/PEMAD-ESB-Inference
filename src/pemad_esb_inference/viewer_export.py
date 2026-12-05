@@ -105,6 +105,7 @@ def export(
     max_crop_dim: int = 320,
     crop_padding_pct: float = 15.0,
     make_zip: bool = True,
+    context_for: str = "all",
 ) -> Dict:
     """Download the run card, its annotations, and the input manifest it
     references, then write context/crop thumbnails + manifest.json under
@@ -154,6 +155,19 @@ def export(
         source_uri = basename_to_uri.get(file_name)
         if source_uri is None:
             skipped_images.append(file_name)
+            continue
+
+        if context_for == "detections" and not annotations_by_image.get(image_id):
+            # No detections: record that the run saw this image (an image with
+            # nothing found is information too) without downloading the frame
+            # or writing a thumbnail. Saves most of the time and disk of a run.
+            manifest_images.append({
+                "id": image_id, "file_name": file_name, "source_uri": source_uri,
+                "width": image_entry.get("width"), "height": image_entry.get("height"),
+                "stereo_side": image_entry.get("stereo_side"),
+                "stereo_crop_x_offset": image_entry.get("stereo_crop_x_offset", 0) or 0,
+                "context_thumb": None, "annotation_count": 0,
+            })
             continue
 
         print(f"[export-viewer-assets] {file_name}: downloading original frame...", flush=True)
