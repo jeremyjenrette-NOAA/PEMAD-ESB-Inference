@@ -139,9 +139,17 @@ def cmd_trigger(args: argparse.Namespace) -> None:
                 f"(server-side copy, no download/upload) so every batch the wrapper forms stays "
                 f"single-folder. Pass --no-flatten-inputs to skip this."
             )
-            image_paths = flatten_to_staging(image_paths, staging_prefix)
-            staged_input_info = {"staging_prefix": staging_prefix, "file_count": len(image_paths)}
+            image_paths, missing = flatten_to_staging(image_paths, staging_prefix)
+            staged_input_info = {"staging_prefix": staging_prefix, "file_count": len(image_paths),
+                                 "missing_count": len(missing), "missing_sources": missing}
             print(f"Staged {len(image_paths)} file(s) -> {staging_prefix}")
+            if missing:
+                print(f"WARNING: {len(missing)} image(s) are not in the bucket and were skipped "
+                      f"(listed under staged_input.missing_sources in the run card), e.g.:")
+                for m in missing[:5]:
+                    print(f"  {m}")
+            if not image_paths:
+                sys.exit("None of the requested images exist in the bucket; nothing to run.")
 
         input_count = len(image_paths)
 

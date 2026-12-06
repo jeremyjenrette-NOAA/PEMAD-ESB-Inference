@@ -86,15 +86,33 @@ def test_flatten_to_staging_copies_and_preserves_order(monkeypatch):
         "gs://b/folderA/img.png",
         "gs://b/folderB/img.png",
     ]
-    result = input_staging.flatten_to_staging(paths, "gs://b/staging/run1")
+    result, missing = input_staging.flatten_to_staging(paths, "gs://b/staging/run1")
 
     assert result == [
         "gs://b/staging/run1/img.png",
         "gs://b/staging/run1/img_1.png",
     ]
+    assert missing == []
     assert sorted(copied) == sorted(
         [
             ("gs://b/folderA/img.png", "gs://b/staging/run1/img.png"),
             ("gs://b/folderB/img.png", "gs://b/staging/run1/img_1.png"),
         ]
     )
+
+
+def test_flatten_to_staging_skips_missing_sources(monkeypatch):
+    """A source the bucket doesn't hold (404) is skipped and reported, not fatal."""
+    from google.api_core.exceptions import NotFound
+    import pemad_esb_inference.gcs as real_gcs_module
+
+    def copy_blob(source_uri, dest_uri):
+        if "gone" in source_uri:
+            raise NotFound("no such object")
+        return dest_uri
+
+    monkeypatch.setattr(real_gcs_module, "copy_blob", copy_blob)
+    paths = ["gs://b/a/one.png", "gs://b/a/gone.png", "gs://b/c/two.png"]
+    staged, missing = input_staging.flatten_to_staging(paths, "gs://b/staging/run2")
+    assert staged == ["gs://b/staging/run2/one.png", "gs://b/staging/run2/two.png"]
+    assert missing == ["gs://b/a/gone.png"]

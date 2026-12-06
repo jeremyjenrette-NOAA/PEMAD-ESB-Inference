@@ -76,11 +76,17 @@ def plan_flat_names(paths: List[str]) -> List[Tuple[str, str]]:
 
 def flatten_to_staging(
     paths: List[str], staging_prefix_uri: str, max_workers: int = DEFAULT_MAX_WORKERS
-) -> List[str]:
+) -> Tuple[List[str], List[str]]:
     """Copy every path in `paths` into `staging_prefix_uri` (a gs://.../
-    folder) via a server-side GCS copy, and return the new gs:// URIs in
-    the same order as `paths`. See module docstring.
+    folder) via a server-side GCS copy. Returns (staged gs:// URIs in the
+    same order as `paths`, source URIs that do not exist in the bucket).
+
+    A source missing from the bucket (404) is skipped and reported instead of
+    failing the whole run: the landing bucket does not hold every frame that
+    survey metadata or an annotation set lists. See module docstring.
     """
+    from google.api_core.exceptions import NotFound
+
     from . import gcs  # deferred: keeps plan_flat_names usable without google-cloud-storage
 
     prefix = staging_prefix_uri.rstrip("/") + "/"
@@ -90,19 +96,23 @@ def flatten_to_staging(
     total = len(paths)
     done = 0
 
-    def _copy_one(pair: Tuple[str, str]) -> str:
+    def _copy_one(pair: Tuple[str, str]) -> bool:
         nonlocal done
         source_uri, dest_uri = pair
-        result = gcs.copy_blob(source_uri, dest_uri)  # retries transient GCS errors itself
+        try:
+            gcs.copy_blob(source_uri, dest_uri)  # retries transient GCS errors itself
+            ok = True
+        except NotFound:
+            ok = False
         done += 1
         if done % 500 == 0 or done == total:
             print(f"[flatten-to-staging] copied {done}/{total}", flush=True)
-        return result
+        return ok
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        # list()/map() preserves input order in its output, so dest_uris
-        # (built above, same order as paths) is already the right return
-        # value -- this just forces the copies to complete before we return.
-        list(executor.map(_copy_one, zip(paths, dest_uris)))
+        # map() preserves input order, so results line up with paths/dest_uris
+        found = list(executor.map(_copy_one, zip(paths, dest_uris)))
 
-    return dest_uris
+    staged = [d for d, ok in zip(dest_uris, found) if ok]
+    missing = [p for p, ok in zip(paths, found) if not ok]
+    return staged, missing
