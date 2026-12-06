@@ -104,6 +104,7 @@ def test_flatten_to_staging_copies_and_preserves_order(monkeypatch):
 def test_flatten_to_staging_skips_missing_sources(monkeypatch):
     """A source the bucket doesn't hold (404) is skipped and reported, not fatal."""
     from google.api_core.exceptions import NotFound
+    from pemad_esb_inference import input_staging
     import pemad_esb_inference.gcs as real_gcs_module
 
     def copy_blob(source_uri, dest_uri):
