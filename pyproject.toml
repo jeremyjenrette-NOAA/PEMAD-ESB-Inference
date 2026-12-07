@@ -18,8 +18,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
-db = ["psycopg2-binary>=2.9"]
-api = ["psycopg2-binary>=2.9", "fastapi>=0.110", "uvicorn[standard]>=0.29"]
 
 [project.scripts]
 pemad-infer = "pemad_esb_inference.cli:main"
@@ -27,7 +25,3 @@ pemad-infer = "pemad_esb_inference.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-# The API serves static/viewer.html; a non-editable `pip install .` (e.g. in the
-# container image) leaves it out unless it is declared here.
-[tool.setuptools.package-data]
-pemad_esb_inference = ["static/*.html"]

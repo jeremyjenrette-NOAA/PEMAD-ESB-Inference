@@ -321,186 +321,15 @@ An image whose filename has no match in the run's input manifest (would
 only happen if the manifest and annotations.json somehow disagree) is
 skipped and reported, rather than failing the whole export.
 
-### Loading a run into Postgres (results-auditor app)
+### Reviewing results
 
-`ingest-run` loads a completed `export-viewer-assets` export into
-Postgres -- schema in `db/schema.sql` -- so a real backend can
-query/filter/paginate detections server-side (instead of every viewer
-re-reading one flat `manifest.json`), and so a reviewer's decision has
-somewhere to live. Requires the `db` extra: `pip install -e ".[db]"`.
-
-Start a local Postgres to iterate against (schema is still evolving --
-see the architecture notes for where this is headed: Cloud SQL +
-Cloud Run once the schema and ingestion flow are proven out):
-
-```bash
-docker run -d --name viewer-db -p 5432:5432 \
-  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=viewer_dev \
-  postgres:16
-
-psql "postgresql://postgres:postgres@localhost:5432/viewer_dev" -f db/schema.sql
-```
-
-Then, after `export-viewer-assets` has written `manifest.json` +
-`context/` + `crops/` to some `--output-dir`:
-
-```bash
-pemad-infer ingest-run \
-  --assets-dir ./viewer_assets \
-  --gcs-asset-prefix jeremy/viewer_assets/star-cascade_20260930_left_v2 \
-  --db-dsn postgresql://postgres:postgres@localhost:5432/viewer_dev
-```
-
-This uploads `context/`/`crops/` to
-`gs://<bucket>/<gcs-asset-prefix>/...` (so the eventual hosted app can
-serve them without depending on whatever machine ran the export) and
-loads `runs`/`images`/`detections` rows, wiring up foreign keys from
-the manifest's own image/annotation ids. Pass `--skip-upload` to load
-rows with the export's local relative thumb paths instead, for
-inspecting the schema/ingestion locally before GCS hosting is wired up.
-
-`runs.run_card_uri` is `UNIQUE` -- `ingest-run` is meant to be run once
-per export, not repeatedly on the same run.
-
-If you already have a database created before Phase 2 (full review
-history, see below), apply the migration instead of recreating from
-scratch:
-
-```bash
-psql "postgresql://postgres:postgres@localhost:5432/viewer_dev" \
-  -f db/migrations/0002_review_history.sql
-```
-
-This drops the old 1:1 `UNIQUE` constraint on `reviews.detection_id`,
-adds the `latest_reviews` view (current verdict per detection), and
-rebuilds `retraining_labels` on top of it. No data is lost -- every
-existing review row is kept, and a detection's prior single review
-becomes the first row in its history. A fresh `db/schema.sql` already
-has this shape built in, so a new database doesn't need the migration.
-
-### Running the Phase 1 read API locally
-
-`src/pemad_esb_inference/api.py` is a FastAPI service exposing the
-schema above over HTTP. Phase 1 (reads) and Phase 2 (write-back/review)
-are both implemented here now -- `GET /runs/{id}` returns the same
-manifest-compatible shape the viewer already has, filtered/paginated
-server-side, with each annotation additionally carrying a `review`
-field (the current/latest verdict for that detection, or `null` if
-it's never been reviewed).
-
-```bash
-pip install -e ".[db,api]"
-export PEMAD_DB_DSN="postgresql://postgres:postgres@localhost:5432/viewer_dev"
-uvicorn pemad_esb_inference.api:app --reload --port 8000
-```
-
-```bash
-curl http://localhost:8000/runs
-curl "http://localhost:8000/runs/1?genus=Leptasterias&min_score=0.5"
-```
-
-`PEMAD_DB_DSN` defaults to the local container above if unset.
-
-Submitting a review decision for a detection -- `decision` is one of
-`confirmed`/`rejected`/`relabeled`/`uncertain`; `corrected_genus` is
-required when relabeling. Every call *adds* a new review row rather
-than overwriting the last one (see "Review workflow" below for why):
-
-```bash
-curl -X POST http://localhost:8000/detections/1/review \
-  -H "Content-Type: application/json" \
-  -d '{"decision": "confirmed", "reviewer": "jeremy.jenrette@noaa.gov"}'
-
-curl -X POST http://localhost:8000/detections/2/review \
-  -H "Content-Type: application/json" \
-  -d '{"decision": "relabeled", "reviewer": "jeremy.jenrette@noaa.gov", \
-       "corrected_genus": "Leptasterias", "corrected_species": "tenera", \
-       "notes": "crop is clearly a different genus than predicted"}'
-
-curl http://localhost:8000/detections/1/reviews
-```
-
-### Viewer (ported from the claude.ai Artifact prototype)
-
-Open `http://localhost:8000/` in a browser once the API above is
-running -- `static/viewer.html` is the same filter/chart/detail-panel
-viewer originally built as a claude.ai Artifact, pointed at this API
-instead of a static `manifest.json`. It loads the most recently
-ingested run by default, or a specific one via `?run=<id>`.
-
-The one real difference from the Artifact version: `context_thumb`/
-`crop_thumb` now point at this API's own `GET /thumb?uri=...` proxy
-(which streams the object from GCS, restricted to the configured
-output bucket) instead of a relative local path, since the schema
-only stores the `gs://` URI `ingest-run` uploaded them to and a
-browser can't load `gs://` directly. No caching/CDN on that proxy --
-fine for Phase 1 dev-scale thumbnail counts, not meant to survive past
-it unchanged.
-
-The claude.ai Artifact itself (https://claude.ai/artifact/JcAzKnB5Wob9Cq4j8Q52hW)
-is left as a frozen UI/UX demo with its original placeholder/example
-data -- a published Artifact page can't reach a private API like this
-one (no general-purpose fetch capability), so it was never going to be
-the live tool; this page is.
-
-### Review workflow (Phase 2: write-back)
-
-The viewer's detail panel has a "Review" section: a "Reviewing as"
-field (persisted per-browser via `localStorage`, so you don't retype
-it every detection), Confirm/Reject/Relabel/Uncertain buttons,
-corrected-genus/species fields that only appear for Relabel, an
-optional notes field, and a submit button that `POST`s to
-`/detections/{id}/review`. The controls row also has a "Review
-status" filter (All/Unreviewed/Confirmed/Rejected/Relabeled/Uncertain)
-and each card in the grid shows a small badge for its current review
-status. Opening a detection's detail panel lazy-loads its full review
-history from `GET /detections/{id}/reviews` underneath the decision
-buttons.
-
-A detection being reviewed more than once -- a second auditor, or the
-same one changing their mind -- keeps every past verdict rather than
-overwriting it: `reviews` is 1:many per detection (`db/schema.sql` /
-`db/migrations/0002_review_history.sql`), and the `latest_reviews`
-view resolves "the current verdict" as the most recent row. This is
-deliberate: the prediction (`detections.genus`/`species`) and the
-human label (`reviews.corrected_genus`/`corrected_species`) always
-stay distinct, so prediction-vs-human-label performance can be tracked
-over time, and a disagreement between auditors is data, not something
-to discard.
-
-Verified end-to-end via the `jeremy-dev-ws3` Workstation + tunnel setup
-(the same path Phase 1 used) -- submitting decisions, badges/filters
-updating, history loading, all against a real `uvicorn` server and a
-real browser.
-
-### Batch-review throughput (Phase 2.5)
-
-Reviewing one detection at a time -- open panel, click a decision,
-click submit, close, reopen -- doesn't scale to auditing dozens or
-hundreds of detections in a sitting, so the viewer has three ways to
-cut that down:
-
-- **Keyboard shortcuts**, while the detail panel is open: `C` confirms,
-  `X` rejects, `L` starts a relabel (focuses the corrected-genus field),
-  `U` marks uncertain, and `Enter` submits once a decision is valid --
-  all ignored while typing in a text field, so they're safe to use
-  without worrying about where focus is. `Escape` still closes the
-  panel.
-- **Quick confirm/reject on each card**, for the common case where a
-  detection doesn't need a closer look: two small buttons under the
-  pills `POST` directly to `/detections/{id}/review` without opening
-  the detail panel at all. (Relabeling still needs the panel, since it
-  needs the correction fields.)
-- **Multi-select + bulk confirm/reject**: "Select multiple" turns each
-  card into a checkbox; a bar above the grid shows the selection count
-  and "Confirm selected"/"Reject selected" buttons that fire all the
-  requests at once (`Promise.allSettled`, so one failure doesn't block
-  the rest) and report how many succeeded.
-
-All three write through the same reviewer name as the detail panel
-(the "Reviewing as" field) -- quick/bulk actions are blocked with an
-inline message if that field is empty, same validation as a normal
-submit.
+Review happens in PEMAD-ESB-Curate's labeler: load the folder above with
+`curate ingest-run --assets-dir <output-dir>` (use `--no-zip` here), then
+`curate serve`. The older results-auditor that lived in this repo (a FastAPI
+`api.py` + `static/viewer.html` over a `viewer_dev` Postgres schema, aimed at
+Cloud Run + Cloud SQL) was retired on 2026-12-07; its reviews were imported
+into Curate with `curate import-viewer-reviews`. The last commit that has it
+is tagged `results-auditor-final`.
 
 ## Layout
 
@@ -513,20 +342,15 @@ submit.
   - `survey_sampler.py` -- samples 1-in-N images from a survey folder, stratified per leaf folder, excluding non-conforming leaf-folder names (e.g. `auv`) by default
   - `config_builder.py` -- stages local weights (content-addressed/deduplicated by default, see above) + rewrites a local YAML template's `weights:` field automatically (and, via `--extra-weights`, any number of additional named weight fields for multi-weight/cascade models)
   - `run_card.py` -- builds and uploads a pre-flight provenance "run card" for a trigger
-  - `viewer_export.py` -- re-derives per-detection crop thumbnails + a `manifest.json` from a completed run's run card (see "Results viewer assets" above)
-  - `db_ingest.py` -- loads a `viewer_export.py` export into Postgres for the results-auditor app (see "Loading a run into Postgres" above, and `db/schema.sql`)
-  - `api.py` -- Phase 1 read-only FastAPI service over the same schema (see "Running the Phase 1 read API locally" above)
-  - `static/viewer.html` -- the Phase 1 viewer, served by `api.py` at `/` (see "Viewer" above)
+  - `viewer_export.py` -- re-derives per-detection crop thumbnails + a `manifest.json` from a completed run's run card (see "Results viewer assets" above; Curate ingests it)
   - `gcs.py` -- small google-cloud-storage wrappers (upload/download text+bytes/list/exists/delete)
   - `airflow_client.py` -- triggers/queries the DAG via `gcloud composer environments run`
   - `batch_monitor.py` -- resolves and polls the resulting Cloud Batch job
-  - `cli.py` -- the `pemad-infer` command (`models|build-input|trigger|status|stage-weights|stage-config|stage-cleanup|export-viewer-assets|ingest-run`)
+  - `cli.py` -- the `pemad-infer` command (`models|build-input|trigger|status|stage-weights|stage-config|stage-cleanup|export-viewer-assets`)
 - `configs/` -- known-good pipeline YAML configs, one per model/weight-set
 - `docs/` -- architecture notes, the permissions/troubleshooting model, the BYOM/Docker reference, and the two-stage cascade model guide
 - `examples/` -- copy-paste shell examples, plus a structural (untested) template for a cascade model's `model.py`
 - `tests/` -- unit tests for the pure-Python pieces (manifest building, HabCam path resolution, config rewriting, run cards) -- no GCP credentials required to run these
-- `db/schema.sql` -- the Postgres schema `ingest-run` loads into (see "Loading a run into Postgres" above)
-- `db/migrations/` -- numbered migrations for databases created from an earlier `schema.sql` (see "Loading a run into Postgres" above)
 
 ## Known limitations / next steps
 
