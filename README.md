@@ -288,6 +288,14 @@ anything is submitted. This is a pre-flight provenance record,
 independent of Airflow's own post-hoc archived-config YAML. Skip it with
 `--no-card` if you don't want one for a given run.
 
+Runs started by `curate run` (PEMAD-ESB-Curate) also carry a `plan` block
+in the card -- the run plan's name, system, purpose, model and data -- and
+`export-viewer-assets` copies it into `manifest.json`. `curate run` calls
+`cmd_trigger` directly; it returns the run name, run card and input URIs
+and the trigger time, and `find_job_by_prefix(..., created_after=...)`
+uses that time so an older job of the same model is never taken for the
+new run's.
+
 ### Results viewer assets
 
 `export-viewer-assets` turns a completed run into the crop thumbnails a

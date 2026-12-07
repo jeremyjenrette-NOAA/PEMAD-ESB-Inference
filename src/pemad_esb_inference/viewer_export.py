@@ -240,6 +240,7 @@ def export(
         "input_file": input_file,
         "output_file": output_file,
         "yaml_config_snapshot": run_card.get("yaml_config_snapshot"),
+        "plan": run_card.get("plan"),
         "categories": [{"id": cid, "name": name} for cid, name in category_names.items()],
         "images": manifest_images,
         "annotations": manifest_annotations,

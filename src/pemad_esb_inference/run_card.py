@@ -43,6 +43,9 @@ class RunCard:
     survey_sample: Optional[Dict[str, Any]] = None
     extra_weights: Optional[Dict[str, str]] = None
     staged_input: Optional[Dict[str, Any]] = None
+    # Set by `curate run`: the run plan's name, system and purpose, so the
+    # card says why the run exists, not only what it ran.
+    plan: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)
@@ -63,6 +66,7 @@ def build_run_card(
     staged_input: Optional[Dict[str, Any]] = None,
     output_file: Optional[str] = None,
     stereo_side: Optional[str] = None,
+    plan: Optional[Dict[str, Any]] = None,
 ) -> RunCard:
     model_def_dict = dataclasses.asdict(model_definition)
     model_def_dict["family"] = model_definition.family  # a property, not a dataclass field -- add explicitly
@@ -82,6 +86,7 @@ def build_run_card(
         staged_input=staged_input,
         output_file=output_file,
         stereo_side=stereo_side,
+        plan=plan,
     )
 
 

@@ -17,6 +17,7 @@ parallel/team runs.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Optional
 
 from google.cloud import batch_v1
@@ -28,17 +29,23 @@ def _client() -> batch_v1.BatchServiceClient:
     return batch_v1.BatchServiceClient()
 
 
-def find_job_by_prefix(model_type: str, region: str = config.REGION) -> Optional[str]:
+def find_job_by_prefix(model_type: str, region: str = config.REGION,
+                       created_after: Optional[datetime] = None) -> Optional[str]:
     """Find the most recently created Cloud Batch job whose name starts
     with `<model_type>-` (the DAG's naming convention:
     `f"{model_type}-{run_id[:8]}"`). Returns the job's full resource
     name, or None if nothing matches.
+
+    `created_after` (timezone-aware) keeps only jobs created after that
+    moment -- pass the trigger time so an older job of the same model is
+    never mistaken for this run's.
     """
     parent = f"projects/{config.PROJECT_ID}/locations/{region}"
     client = _client()
     matches = [
         job for job in client.list_jobs(parent=parent)
         if job.name.rsplit("/", 1)[-1].startswith(f"{model_type}-")
+        and (created_after is None or job.create_time >= created_after)
     ]
     if not matches:
         return None
@@ -57,6 +64,9 @@ def get_job_state(job_name: str) -> str:
     return job.status.state.name
 
 
+TERMINAL_STATES = {"SUCCEEDED", "FAILED", "DELETION_IN_PROGRESS"}
+
+
 def poll_until_terminal(job_name: str, interval_seconds: int = 30) -> str:
     """Poll a Cloud Batch job until it reaches a terminal state, printing
     state transitions as they happen (mirrors the DAG's own
@@ -64,7 +74,7 @@ def poll_until_terminal(job_name: str, interval_seconds: int = 30) -> str:
     since this is meant for interactive `--wait` use, not a days-long
     unattended job).
     """
-    terminal = {"SUCCEEDED", "FAILED", "DELETION_IN_PROGRESS"}
+    terminal = TERMINAL_STATES
     previous = None
     while True:
         state = get_job_state(job_name)

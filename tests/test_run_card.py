@@ -83,3 +83,25 @@ def test_run_card_to_dict_round_trips_all_fields():
     assert as_dict["model_type"] == "24star_yolo12n"
     assert as_dict["output_bucket"] == "ggn-nmfs-osi-dev-1-data"
     assert isinstance(as_dict["model_definition"], dict)
+
+
+def test_build_run_card_records_the_plan():
+    plan = {"name": "star-gb-2022", "system": "star", "purpose": "audit GB sections"}
+    card = build_run_card(
+        model_type="star-cascade",
+        model_definition=_sample_definition(),
+        input_file="gs://bucket/prefix/inputs/x.json",
+        yaml_config_path="gs://bucket/prefix/configs/run.yaml",
+        yaml_config_text="weights: x\n",
+        output_bucket="ggn-nmfs-osi-dev-1-data",
+        output_folder="prefix/output/",
+        gcs_prefix="prefix",
+        plan=plan,
+    )
+    assert card.to_dict()["plan"] == plan
+    no_plan = build_run_card(
+        model_type="star-cascade", model_definition=_sample_definition(),
+        input_file="i", yaml_config_path="y", yaml_config_text="", output_bucket="b",
+        output_folder="o", gcs_prefix="p",
+    )
+    assert no_plan.plan is None

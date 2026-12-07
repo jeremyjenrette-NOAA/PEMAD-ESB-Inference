@@ -106,7 +106,10 @@ def cmd_build_input(args: argparse.Namespace) -> None:
         print(json.dumps(manifest, indent=2))
 
 
-def cmd_trigger(args: argparse.Namespace) -> None:
+def cmd_trigger(args: argparse.Namespace) -> dict:
+    """Build inputs, stage weights and config, write the run card and
+    trigger the DAG. Returns what it made (run name, URIs, trigger time), so
+    `curate run` can record it without parsing printed output."""
     definition = resolve(args.model)
 
     run_name = args.run_name or f"{args.model}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
@@ -245,6 +248,7 @@ def cmd_trigger(args: argparse.Namespace) -> None:
     print("Triggering DAG with conf:")
     print(json.dumps(conf, indent=2))
 
+    card_uri = None
     if not args.no_card:
         # Built and uploaded *before* the --dry-run check on purpose: the
         # whole point is a provenance record that exists pre-flight, so
@@ -264,14 +268,30 @@ def cmd_trigger(args: argparse.Namespace) -> None:
             staged_input=staged_input_info,
             output_file=output_file,
             stereo_side=args.stereo_side if args.combined_image_contract else None,
+            plan=getattr(args, "plan", None),
         )
         card_uri = upload_run_card(card)
         print(f"Run card -> {card_uri}")
 
+    result = {
+        "run_name": run_name,
+        "run_card_uri": card_uri,
+        "input_file_uri": input_file_uri,
+        "input_count": input_count,
+        "yaml_config_uri": yaml_config_uri,
+        "output_folder": output_folder,
+        "output_file_uri": output_file,
+        "missing_count": (staged_input_info or {}).get("missing_count", 0),
+        "triggered_at": None,
+        "job_name": None,
+    }
+
     if args.dry_run:
         print("--dry-run set: not submitting.")
-        return
+        return result
 
+    # a little before now, so a small clock difference with GCP never hides this run's job
+    result["triggered_at"] = datetime.now(timezone.utc) - timedelta(seconds=30)
     print(trigger_dag(conf))
     print(list_runs())
 
@@ -279,7 +299,7 @@ def cmd_trigger(args: argparse.Namespace) -> None:
         print(f"Waiting for a Cloud Batch job matching '{args.model}-*' to appear...")
         job_name = None
         for _ in range(20):
-            job_name = find_job_by_prefix(args.model)
+            job_name = find_job_by_prefix(args.model, created_after=result["triggered_at"])
             if job_name:
                 break
             time.sleep(15)
@@ -289,12 +309,15 @@ def cmd_trigger(args: argparse.Namespace) -> None:
                 "manually, submission may still be in progress."
             )
         print(f"Found job: {job_name}")
+        result["job_name"] = job_name
         final_state = poll_until_terminal(job_name)
         print(f"Final state: {final_state}")
         if output_file:
             print(f"Expected output: {output_file}")
         else:
             print(f"Expected output: gs://{config.OUTPUT_BUCKET}/{output_folder}")
+        result["final_state"] = final_state
+    return result
 
 
 def cmd_stage_weights(args: argparse.Namespace) -> None:
